@@ -34,19 +34,37 @@ describe('mergeMonotonicStats', () => {
         });
     });
 
-    it('merges per-category stats with max on answered/correct/games, union of categories', () => {
-        const current = { categoryStats: { sport: { answered: 10, correct: 8, games: 2 } } };
+    it('merges per-category stats with max on total/correct, union of categories', () => {
+        const current = { categoryStats: { sport: { total: 20, correct: 8 } } };
         const incoming = {
             categoryStats: {
-                sport: { answered: 5, correct: 12, games: 1 },
-                glazba: { answered: 3, correct: 3, games: 1 },
+                sport: { total: 15, correct: 12 },
+                glazba: { total: 3, correct: 3 },
             },
         };
         const merged = mergeMonotonicStats(current, incoming);
         expect(merged.categoryStats).toEqual({
-            sport: { answered: 10, correct: 12, games: 2 },
-            glazba: { answered: 3, correct: 3, games: 1 },
+            sport: { total: 20, correct: 12 },
+            glazba: { total: 3, correct: 3 },
         });
+    });
+
+    it('a stale tab with a lower total cannot roll total back below correct', () => {
+        // Fresh tab is ahead; the stale tab's snapshot arrives via the
+        // storage event. Before the fix, total came from the stale tab
+        // (last-writer-wins) while correct kept the max -> 12/3 = 400%.
+        const fresh = { categoryStats: { knjizevnost: { total: 15, correct: 12 } } };
+        const stale = { categoryStats: { knjizevnost: { total: 3, correct: 2 } } };
+        const merged = mergeMonotonicStats(fresh, stale);
+        expect(merged.categoryStats.knjizevnost).toEqual({ total: 15, correct: 12 });
+        expect(merged.categoryStats.knjizevnost.correct).toBeLessThanOrEqual(merged.categoryStats.knjizevnost.total);
+    });
+
+    it('drops the legacy answered/games keys the old merge stamped onto every category', () => {
+        const current = { categoryStats: { sport: { total: 4, correct: 2, answered: 0, games: 0 } } };
+        const incoming = { categoryStats: { sport: { total: 5, correct: 3, answered: 0, games: 0 } } };
+        const merged = mergeMonotonicStats(current, incoming);
+        expect(merged.categoryStats.sport).toEqual({ total: 5, correct: 3 });
     });
 
     it('does not touch categoryStats when neither side has any', () => {

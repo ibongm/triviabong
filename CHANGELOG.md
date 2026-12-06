@@ -1,5 +1,14 @@
 # Changelog
 
+### [2026-12-07] - Fix per-category accuracy going over 100% (multi-tab stats merge)
+- **Files Changed**:
+  - `src/utils/statsMerge.js` (Modified)
+  - `src/utils/statsMerge.test.js` (Modified)
+- **Details**:
+  - `mergeMonotonicStats` (the cross-tab `storage`-event merge) took the max of `answered`/`correct`/`games` per category, but the real shape is `{ total, correct }`. `total` therefore fell back to last-writer-wins while `correct` kept the max, so a stale tab's write rolled `total` back under `correct` and the result synced to Firestore - StatsModal then showed e.g. 400% (12/3). Now both `total` and `correct` take the max, and the phantom `answered`/`games` keys are dropped.
+  - Tests updated to the real `{ total, correct }` shape, plus a stale-tab regression test and a legacy-key cleanup test.
+  - Existing corrupted per-category values already in `users/{uid}.categoryStats` are NOT repaired by this change.
+
 ### [2026-10-16] - Touch targets, API input checks, rules cleanup, copy, handoff notes (audit L2, L8, L9, L10, L11, L12)
 - **Files Changed**:
   - `src/App.jsx` (Modified - header button classes only)
