@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { getAllRegisteredUsers, updateUserInFirestore, deleteUserFromFirestore, resetAllPlayerProgression, recomputePlayTimeFromSessions } from '../../services/firebase';
+import { getAllRegisteredUsers, updateUserInFirestore, deleteUserFromFirestore, resetAllPlayerProgression, recomputePlayTimeFromSessions, planPlayerCategoryStatsRepair, applyPlayerCategoryStatsRepair } from '../../services/firebase';
 import { summarizePlayTimeByUid, formatDuration } from '../../utils/sessionStats';
 import { computeLevelFromXp } from '../../utils/leveling';
 import { evaluateAchievements, mergeUnlockedAchievements, revokeStaleAchievements } from '../../utils/achievements';
@@ -126,6 +126,56 @@ export default function AdminPlayers() {
             setPlayTimeMessage({ type: 'error', text: 'Obnova nije uspjela.' });
         } finally {
             setPlayTimeBusy(false);
+        }
+    };
+
+    // One-off repair (2026-12-07): the cross-tab merge bug in statsMerge.js
+    // let per-category accuracy go over 100%. Rebuilds every player's
+    // categoryStats from the gameResults log - see
+    // utils/categoryStatsRebuild.js. Two steps: a read-only plan whose
+    // numbers the admin confirms by typing POPRAVI, then the write.
+    const [catRepairBusy, setCatRepairBusy] = useState(false);
+    const handleRepairCategoryStats = async () => {
+        if (catRepairBusy) return;
+        // Default cutoff = the 2026-08-15 progression reset, which emptied
+        // every categoryStats - rounds logged before it no longer belong in
+        // anyone's profile.
+        const sinceInput = window.prompt(
+            'Od kojeg datuma brojati odigrane runde? (YYYY-MM-DD)\nZadano je dan resetiranja napretka svih igrača.',
+            '2026-08-15'
+        );
+        if (sinceInput === null) return;
+        const sinceMs = Date.parse(`${sinceInput.trim()}T00:00:00+02:00`);
+        if (Number.isNaN(sinceMs)) {
+            setUsersMessage({ type: 'error', text: 'Neispravan datum. Koristi oblik YYYY-MM-DD.' });
+            return;
+        }
+
+        setCatRepairBusy(true);
+        setUsersMessage(null);
+        try {
+            const plan = await planPlayerCategoryStatsRepair(sinceMs);
+            const broken = plan.playersBrokenBefore;
+            const brokenList = broken.length > 0
+                ? `${broken.slice(0, 5).join(', ')}${broken.length > 5 ? ` i još ${broken.length - 5}` : ''}`
+                : 'nitko';
+            const typed = window.prompt(
+                `Točnost po kategorijama bit će ponovno izračunata iz ${plan.roundsUsed} odigranih rundi (od ${sinceInput.trim()}).\n\n`
+                + `Igrači koji se mijenjaju: ${plan.updates.length}\n`
+                + `Bez promjene (nema zabilježenih rundi): ${plan.untouched}\n`
+                + `Trenutno preko 100%: ${broken.length} (${brokenList})\n\n`
+                + 'Ovo se NE MOŽE poništiti. Upiši POPRAVI za potvrdu:'
+            );
+            if (typed !== 'POPRAVI') return;
+
+            const written = await applyPlayerCategoryStatsRepair(plan.updates);
+            await fetchUsers();
+            setUsersMessage({ type: 'success', text: `Točnost po kategorijama obnovljena za ${written} igrača.` });
+        } catch (err) {
+            console.error('Greška pri obnovi točnosti po kategorijama:', err);
+            setUsersMessage({ type: 'error', text: 'Obnova točnosti nije uspjela.' });
+        } finally {
+            setCatRepairBusy(false);
         }
     };
 
@@ -324,6 +374,15 @@ export default function AdminPlayers() {
                         className="bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-3 py-2 rounded-lg text-xs font-bold disabled:opacity-40"
                     >
                         {playTimeBusy ? 'Obnavljanje...' : 'Obnovi vrijeme igre'}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handleRepairCategoryStats}
+                        disabled={catRepairBusy || loading || users.length === 0}
+                        title="Ponovno izračunaj točnost po kategorijama svih igrača iz zabilježenih rundi (popravak za postotke preko 100%)"
+                        className="bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 px-3 py-2 rounded-lg text-xs font-bold disabled:opacity-40"
+                    >
+                        {catRepairBusy ? 'Obnavljanje...' : 'Obnovi točnost po kategorijama'}
                     </button>
                     <button
                         type="button"

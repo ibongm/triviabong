@@ -36,6 +36,7 @@ import { CATEGORY_META } from "../data/categoryMeta";
 import { buildPublicProfileFields } from "../utils/publicProfile";
 import { ONLINE_THRESHOLD_MS } from "../utils/presenceUtils";
 import { stalePlayTimeDayKeys, buildPlayTimeFromSessions } from "../utils/sessionStats";
+import { planCategoryStatsRepair } from "../utils/categoryStatsRebuild";
 import { COMMUNITY_QUESTION_APPROVED_XP, COMMUNITY_QUESTION_APPROVED_COINS } from "../constants/gameBalance";
 
 const firebaseConfig = {
@@ -238,6 +239,39 @@ export const recomputePlayTimeFromSessions = async () => {
         written += Math.min(400, entries.length - i);
     }
     return { players: written, sessions: sessions.length };
+};
+
+/**
+ * Admin-only repair, step 1 of 2 (read-only): plans a rebuild of every
+ * registered player's categoryStats from the gameResults audit log - see
+ * utils/categoryStatsRebuild.js for why and what it can/can't recover.
+ * Throws rather than returning an empty plan when gameResults reads back
+ * empty, since getAllGameResults swallows errors into [] and an "empty" log
+ * would otherwise plan clearing every broken profile for nothing.
+ */
+export const planPlayerCategoryStatsRepair = async (sinceMs = 0) => {
+    const [users, results] = await Promise.all([getAllRegisteredUsers(), getAllGameResults()]);
+    if (results.length === 0) throw new Error('gameResults is empty or unreadable');
+    return planCategoryStatsRepair(users, results, sinceMs);
+};
+
+/**
+ * Admin-only repair, step 2 of 2: writes the planned maps. update() with a
+ * map value replaces the whole categoryStats field (unlike the client's
+ * setDoc merge, which deep-merges), so the corrupted counters and the old
+ * merge's phantom answered/games keys are dropped rather than merged into.
+ */
+export const applyPlayerCategoryStatsRepair = async (updates) => {
+    let written = 0;
+    for (let i = 0; i < updates.length; i += 400) {
+        const batch = writeBatch(db);
+        for (const u of updates.slice(i, i + 400)) {
+            batch.update(doc(db, "users", u.uid), { categoryStats: u.after });
+        }
+        await batch.commit();
+        written += Math.min(400, updates.length - i);
+    }
+    return written;
 };
 
 /**

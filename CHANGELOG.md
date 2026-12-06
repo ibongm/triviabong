@@ -7,7 +7,19 @@
 - **Details**:
   - `mergeMonotonicStats` (the cross-tab `storage`-event merge) took the max of `answered`/`correct`/`games` per category, but the real shape is `{ total, correct }`. `total` therefore fell back to last-writer-wins while `correct` kept the max, so a stale tab's write rolled `total` back under `correct` and the result synced to Firestore - StatsModal then showed e.g. 400% (12/3). Now both `total` and `correct` take the max, and the phantom `answered`/`games` keys are dropped.
   - Tests updated to the real `{ total, correct }` shape, plus a stale-tab regression test and a legacy-key cleanup test.
-  - Existing corrupted per-category values already in `users/{uid}.categoryStats` are NOT repaired by this change.
+  - Existing corrupted per-category values already in `users/{uid}.categoryStats` are NOT repaired by this change (see the next entry).
+
+### [2026-12-07] - Admin repair: rebuild per-category accuracy from gameResults
+- **Files Changed**:
+  - `src/utils/categoryStatsRebuild.js` (New)
+  - `src/utils/categoryStatsRebuild.test.js` (New)
+  - `src/services/firebase.js` (Modified)
+  - `src/components/admin/AdminPlayers.jsx` (Modified)
+- **Details**:
+  - New "Obnovi točnost po kategorijama" button (Igrači tab). Prompts for a cutoff date (default `2026-08-15`, the progression reset), builds a read-only plan from `gameResults` (solo rows with a `uid`, `questionsAnswered` and `correctAnswers`; 1v1 rows have neither counter and are skipped, matching the profile, which never counted duels), shows rounds used / players changed / players untouched / players currently over 100%, and writes only after the admin types `POPRAVI`.
+  - Per player: rebuilt `{ total, correct }` per category written with `update()`, which replaces the whole `categoryStats` map (dropping the old merge's `answered`/`games` keys). A player with no logged rounds in the window is left untouched unless they're currently over 100%, in which case their map is cleared. `correct` is clamped to `total` per row.
+  - Known limits: rounds abandoned mid-way were never logged (rebuilt totals can be lower); a skip-joker question is counted in `questionsAnswered` but never reached `categoryStats` (up to +1 per skipped round). Unlocked achievements are not re-evaluated.
+  - No `firestore.rules` change: admin already has `list` on `users`/`gameResults` and unrestricted `update` on `users`.
 
 ### [2026-10-16] - Touch targets, API input checks, rules cleanup, copy, handoff notes (audit L2, L8, L9, L10, L11, L12)
 - **Files Changed**:
